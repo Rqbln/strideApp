@@ -43,7 +43,11 @@ object FitPro2 {
     /** Feature ids STRIDE uses. Names are iFit's. */
     object Id {
         const val SYSTEM_MODE = 102
+        /** Bool. While set, the board refuses to leave idle. See [clearIdleLock]. */
+        const val IDLE_SYSTEM_MODE_LOCK = 103
         const val KEY_COOKED = 109
+        /** Read only, for diagnosis. iFit writes 720 once at start-up (CODE). */
+        const val HEART_BEAT_INTERVAL = 161
         const val CURRENT_CALORIES = 202
         const val PULSE = 222
         const val DISTANCE = 252
@@ -101,9 +105,28 @@ object FitPro2 {
         return frame(Req.SUBSCRIBE, p)
     }
 
+    /**
+     * `IDLE_SYSTEM_MODE_LOCK` (103) = 0, and nothing else.
+     *
+     * FitPro 1 has the same flag (`IdleModeLockout`, field 95): the board raises
+     * it after idling past its timeout, and while it is set every software
+     * start is refused. Clearing it before a start fixed the belt on an Elite
+     * 900 (upstream issue #13). On a Gen 7 C 1750 the board refused
+     * `WORKOUT_STATE` = 3 from idle with "write value not allowed", physical
+     * START did nothing either, while incline writes went through.
+     *
+     * Not in [WRITABLE]: the only value that can leave this app is 0, which
+     * unlocks and moves nothing by itself. Setting the lock is iFit's business.
+     */
+    fun clearIdleLock(): ByteArray = encodeWrite(Id.IDLE_SYSTEM_MODE_LOCK, 0f)
+
     fun write(id: Int, value: Float): ByteArray {
         require(id in WRITABLE) { "FitPro 2 feature $id is not writable from STRIDE" }
         require(!value.isNaN() && !value.isInfinite()) { "not a number: $value" }
+        return encodeWrite(id, value)
+    }
+
+    private fun encodeWrite(id: Int, value: Float): ByteArray {
         val bits = java.lang.Float.floatToIntBits(value)
         return frame(Req.WRITE, byteArrayOf(
             id.toByte(), (id shr 8).toByte(),

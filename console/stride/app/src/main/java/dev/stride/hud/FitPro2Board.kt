@@ -33,6 +33,7 @@ class FitPro2Board(private val conn: FitProConnection) {
             FitPro2.Id.DISTANCE, FitPro2.Id.RUNNING_TIME,
             FitPro2.Id.PULSE, FitPro2.Id.CURRENT_CALORIES,
             FitPro2.Id.KEY_COOKED,
+            FitPro2.Id.IDLE_SYSTEM_MODE_LOCK, FitPro2.Id.HEART_BEAT_INTERVAL,
         )
 
         /** How long to wait for a write to be acknowledged. iFit allows 15 s; a
@@ -109,6 +110,8 @@ class FitPro2Board(private val conn: FitProConnection) {
             collect(2000) { batch.all { values.containsKey(it) } }
         }
         Log.i(TAG, "fp2: subscribed, ${values.size} values in hand")
+        Log.i(TAG, "fp2: idle lock ${values[FitPro2.Id.IDLE_SYSTEM_MODE_LOCK] ?: "not reported"}, " +
+            "heartbeat interval ${values[FitPro2.Id.HEART_BEAT_INTERVAL] ?: "not reported"}")
         return values.isNotEmpty()
     }
 
@@ -138,6 +141,7 @@ class FitPro2Board(private val conn: FitProConnection) {
         val mode = writes?.get(FitPro.Field.WORKOUT_MODE)?.toInt()
         val starting = mode == FitPro.Mode.RUNNING || mode == FitPro.Mode.RESUME || mode == FitPro.Mode.WARM_UP
         val floor = (values[FitPro2.Id.MIN_KPH]?.toDouble()?.takeIf { it > 0 } ?: minKph).toFloat()
+        if (starting) unlockIdle()
         if (starting && conn.send(FitPro2.write(FitPro2.Id.TARGET_KPH, floor))) {
             awaitWrite(FitPro2.Id.TARGET_KPH)?.let { Log.i(TAG, "fp2: pre-start floor not taken ($it), continuing") }
         }
@@ -164,6 +168,20 @@ class FitPro2Board(private val conn: FitProConnection) {
     }
 
     fun has(id: Int) = id in features
+
+    /**
+     * Clear the board's idle lock before a start, if it is set. Best effort:
+     * a refusal is logged and the start goes on, so the board's own answer to
+     * the RUNNING write stays the authority. See [FitPro2.clearIdleLock].
+     */
+    private fun unlockIdle() {
+        val lock = values[FitPro2.Id.IDLE_SYSTEM_MODE_LOCK] ?: return
+        if (lock == 0f) return
+        Log.i(TAG, "fp2: idle lock is $lock — clearing it before the start")
+        if (!conn.send(FitPro2.clearIdleLock())) { Log.w(TAG, "fp2: idle unlock did not go"); return }
+        val err = awaitWrite(FitPro2.Id.IDLE_SYSTEM_MODE_LOCK)
+        if (err == null) Log.i(TAG, "fp2: idle lock cleared") else Log.w(TAG, "fp2: idle unlock refused ($err)")
+    }
 
     /**
      * Speed to zero, and back, inside a workout.
@@ -291,6 +309,7 @@ class FitPro2Board(private val conn: FitProConnection) {
             val v = FitPro2.f32(f.payload, 2)
             val before = values.put(id, v)
             if (id == FitPro2.Id.SYSTEM_MODE && before != v) Log.i(TAG, "fp2: SYSTEM_MODE -> ${v.toInt()}")
+            if (id == FitPro2.Id.IDLE_SYSTEM_MODE_LOCK && before != null && before != v) Log.i(TAG, "fp2: idle lock -> $v")
             if (id == FitPro2.Id.WORKOUT_STATE && before != v) {
                 // Only leaving a driven state restarts the stale clock. The
                 // board moves itself PAUSED → RESULTS after ten minutes, and

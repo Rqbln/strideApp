@@ -34,6 +34,25 @@ class FitPro2Test {
         }
     }
 
+    @Test fun clearIdleLock_writes_zero_to_103_only() {
+        // 02 02 06 | 67 00 | 00 00 00 00 | 00
+        assertArrayEquals(
+            byteArrayOf(0x02, 0x02, 0x06, 0x67, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+            FitPro2.clearIdleLock(),
+        )
+    }
+
+    @Test fun idle_lock_and_heartbeat_stay_out_of_the_write_allow_list() {
+        for (id in listOf(FitPro2.Id.IDLE_SYSTEM_MODE_LOCK, FitPro2.Id.HEART_BEAT_INTERVAL)) {
+            try {
+                FitPro2.write(id, 1.0f)
+                throw AssertionError("expected IllegalArgumentException for feature $id")
+            } catch (e: IllegalArgumentException) {
+                assertTrue(e.message!!.contains("not writable"))
+            }
+        }
+    }
+
     @Test fun write_refuses_nan_and_infinity() {
         for (bad in listOf(Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)) {
             try {
