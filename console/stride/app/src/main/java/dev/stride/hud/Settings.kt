@@ -110,6 +110,13 @@ class Settings(context: Context) {
         /** Zone floors as shares of maximum: the usual five-zone split. */
         val ZONE_SHARES = listOf(0.50, 0.60, 0.70, 0.80, 0.90)
 
+        /** A person's own heart-rate sensors: an armband, a watch, a spare. */
+        const val MAX_SENSORS = 3
+        val STRAVA_MODES = setOf("always", "ask", "never")
+
+        /** The walker the welcome screen offers to anyone not in the household. */
+        const val GUEST = "Guest"
+
         val INCLINE_RATES = mapOf(
             "gentle" to Pair(0.5, 4000L),
             "normal" to Pair(1.0, 3000L),
@@ -159,6 +166,14 @@ class Settings(context: Context) {
          * Five floors and no ceilings: zone 5 runs to whatever the heart does.
          */
         val zones: List<Int> = emptyList(),
+        /**
+         * This person's own heart-rate sensors (armband, watch in broadcast,
+         * phone relaying a watch), connected when they are chosen on the
+         * welcome screen. Up to [MAX_SENSORS]; whichever advertises first wins.
+         */
+        val sensors: List<HrSensor> = emptyList(),
+        /** "always" | "ask" | "never": upload their walks to their own Strava. */
+        val strava: String = "always",
     ) {
         fun json(): JSONObject = JSONObject()
             .put("id", id).put("name", name)
@@ -167,6 +182,10 @@ class Settings(context: Context) {
             .put("weight_kg", weightKg)
             .put("hr_max_set", hrMaxSet)
             .put("zones", JSONArray(zones))
+            .put("sensors", JSONArray().apply {
+                sensors.forEach { put(JSONObject().put("address", it.address).put("name", it.name)) }
+            })
+            .put("strava", strava)
             // Read-only, for the settings page: what the HUD will actually
             // use, so the page never has to repeat the defaulting rules.
             .put("hr_max", maxPulse)
@@ -270,6 +289,14 @@ class Settings(context: Context) {
                     zones = o.optJSONArray("zones")?.let { z ->
                         (0 until z.length()).map { z.optInt(it) }
                     }?.takeIf { it.size == 5 } ?: emptyList(),
+                    sensors = o.optJSONArray("sensors")?.let { a ->
+                        (0 until a.length()).mapNotNull { i ->
+                            val so = a.optJSONObject(i) ?: return@mapNotNull null
+                            val addr = so.optString("address")
+                            if (addr.isBlank()) null else HrSensor(addr, so.optString("name"))
+                        }
+                    } ?: emptyList(),
+                    strava = o.optString("strava", "always").takeIf { it in STRAVA_MODES } ?: "always",
                 )
             }
         } catch (e: Exception) {

@@ -921,7 +921,9 @@ function flow(onStep) {
     setProfile: function (name) {
       f.profile = name;
       global.Stride.setWalker(name);
-      return f.go('control');
+      f.go('control');
+      if (name === 'Guest') guestOffer();
+      return f;
     },
 
     /* Three choices: casual, a structured session, or a route you have
@@ -1836,6 +1838,81 @@ if (typeof document !== 'undefined') {
   document.addEventListener('DOMContentLoaded', function () {
     if (global.Stride && global.Stride.boardState) boardWatch();
   });
+}
+
+
+/* ===========================================================================
+   6d. A GUEST'S OWN SENSOR
+   ---------------------------------------------------------------------------
+   Somebody from outside the household can bring their own strap, armband or
+   watch in heart-rate broadcast. Offered once when Guest is chosen, shared by
+   every interface. The sensor is held for this walk only: Kotlin never saves
+   it and drops it when the walk ends or somebody else is chosen.
+   =========================================================================== */
+
+var guestPanel = null;
+
+function guestClose() {
+  if (guestPanel) guestPanel.style.display = 'none';
+  suppress(400);
+}
+
+function guestOffer() {
+  if (!global.Stride || typeof global.Stride.hrPairFor !== 'function') return;
+  if (!guestPanel) {
+    guestPanel = document.createElement('div');
+    guestPanel.style.cssText = 'position:absolute;top:0;right:0;bottom:0;left:0;' +
+      'display:flex;flex-direction:column;align-items:center;justify-content:center;' +
+      'text-align:center;background:#100f0e;color:#d6d1cb;font-weight:200;z-index:78';
+    document.body.appendChild(guestPanel);
+  }
+  guestDraw('Your own heart-rate sensor?',
+    'Put it on, or start heart-rate broadcast on your watch, then search. ' +
+    'It is forgotten after this walk.', null);
+  guestPanel.style.display = 'flex';
+  suppress(400);
+}
+
+function guestButton(box, label, fn) {
+  var b = document.createElement('div');
+  b.style.cssText = 'margin:10px 14px;padding:0 40px;height:84px;line-height:84px;' +
+    'font-size:19px;letter-spacing:.18em;border:1px solid #4d4841;touch-action:manipulation';
+  b.textContent = label;
+  box.appendChild(tap(b, fn));
+}
+
+function guestDraw(title, line, found) {
+  guestPanel.innerHTML =
+    '<div style="font-size:44px;letter-spacing:.01em">' + esc(title) + '</div>' +
+    '<div style="margin-top:20px;font-size:22px;color:#a39c93;max-width:900px">' + esc(line) + '</div>' +
+    '<div class="gl" style="margin-top:40px;display:flex;flex-wrap:wrap;justify-content:center;max-width:1300px"></div>' +
+    '<div class="gb" style="margin-top:30px;display:flex"></div>';
+  var list = guestPanel.querySelector('.gl');
+  var bar = guestPanel.querySelector('.gb');
+  (found || []).forEach(function (d) {
+    guestButton(list, d.name, function () {
+      global.Stride.hrPairFor('Guest', d.address, d.name);
+      guestDraw('Connecting to ' + d.name, 'The pulse shows on the running screen once it is in.', null);
+      global.setTimeout(guestClose, 1800);
+    });
+  });
+  guestButton(bar, found ? 'SEARCH AGAIN' : 'SEARCH', guestSearch);
+  guestButton(bar, 'NO THANKS', guestClose);
+}
+
+function guestSearch() {
+  guestDraw('Searching…', 'Keep the sensor close to the screen.', []);
+  global.Stride.hrScan();
+  global.setTimeout(function () {
+    var found = [];
+    try { found = JSON.parse(global.Stride.hrFound()); } catch (e) {}
+    if (!found.length) {
+      guestDraw('Nothing found', 'Most straps only wake up once they touch skin. ' +
+        'On a watch, start heart-rate broadcast first.', null);
+    } else {
+      guestDraw('Which one is yours?', 'Tap your sensor.', found);
+    }
+  }, 9000);
 }
 
 

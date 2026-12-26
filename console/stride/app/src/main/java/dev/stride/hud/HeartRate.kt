@@ -50,6 +50,34 @@ import java.util.UUID
  * So the first attempt is direct, and `autoConnect` takes over only once there
  * is a connection to re-establish.
  */
+/**
+ * One heart-rate sensor somebody owns: a strap, an armband, a watch in
+ * heart-rate broadcast, or a phone relaying a watch.
+ *
+ * The name matters as much as the address. An iPhone relaying an Apple Watch
+ * (HeartCast and the like) advertises from a private address that changes
+ * about every quarter of an hour, so the address it was paired with stops
+ * matching; its advertised name does not change.
+ */
+data class HrSensor(val address: String, val name: String) {
+    companion object {
+        /** What [HeartRate.scan] calls a device that gave no name: never a match. */
+        const val UNNAMED = "Heart rate strap"
+
+        /**
+         * Is the device seen at [address], advertising [name], one of [sensors]?
+         * The address first; otherwise the same non-generic name, ignoring case
+         * and surrounding spaces.
+         */
+        fun matches(sensors: List<HrSensor>, address: String, name: String?): Boolean {
+            if (sensors.any { it.address.equals(address, ignoreCase = true) }) return true
+            val n = name?.trim().orEmpty()
+            if (n.isEmpty() || n == UNNAMED) return false
+            return sensors.any { it.name.trim().equals(n, ignoreCase = true) }
+        }
+    }
+}
+
 class HeartRate(
     private val context: Context,
     /**
@@ -143,6 +171,13 @@ class HeartRate(
 
     /** The address we are meant to be holding, blank when deliberately down. */
     @Volatile private var wanted = ""
+
+    /** Every sensor that will do, in order of preference. [wanted] is the first. */
+    @Volatile private var wantedSet: List<HrSensor> = emptyList()
+
+    /** The sensor actually held, for the settings screen. */
+    @Volatile var holding: HrSensor? = null
+        private set
 
     /** True while hunting for [wanted] to advertise — see [seek]. */
     @Volatile private var seeking = false
@@ -256,9 +291,23 @@ class HeartRate(
     @SuppressLint("MissingPermission")
     fun connect(address: String) {
         if (address.isBlank()) return
-        if (address == wanted && (connected || seeking)) return
+        connectAny(listOf(HrSensor(address, "")))
+    }
+
+    /**
+     * Hold whichever of [sensors] shows up first: one person can own an
+     * armband and a watch, and wears one or the other. Empty means down.
+     * Same guard as [connect]: asking again for the same list leaves a
+     * working or searching link alone.
+     */
+    @SuppressLint("MissingPermission")
+    fun connectAny(sensors: List<HrSensor>) {
+        val clean = sensors.filter { it.address.isNotBlank() }.distinctBy { it.address.uppercase() }
+        if (clean.isEmpty()) { if (wantedSet.isNotEmpty()) disconnect(); return }
+        if (clean == wantedSet && (connected || seeking)) return
         disconnect()
-        wanted = address
+        wantedSet = clean
+        wanted = clean.first().address
         seek()
     }
 
@@ -298,11 +347,19 @@ class HeartRate(
         if (gatt == null && busy()) return
         val scanner = adapter?.bluetoothLeScanner ?: return
 
-        val filter = ScanFilter.Builder().setDeviceAddress(address).build()
+        // One filter per known address, plus the heart-rate service when a
+        // sensor can also be recognised by name (its address may have moved).
+        // Filters are OR'ed; seekCallback checks every result against the list,
+        // so somebody else's strap nearby is never taken.
+        val set = wantedSet.ifEmpty { listOf(HrSensor(address, "")) }
+        val filters = set.map { ScanFilter.Builder().setDeviceAddress(it.address).build() }.toMutableList()
+        if (set.any { it.name.isNotBlank() && it.name != HrSensor.UNNAMED }) {
+            filters += ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICE)).build()
+        }
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
         try {
-            scanner.startScan(listOf(filter), settings, seekCallback)
+            scanner.startScan(filters, settings, seekCallback)
         } catch (e: SecurityException) {
             Log.w(FitProConnection.TAG, "hr: no scan permission to seek")
             return
@@ -311,7 +368,7 @@ class HeartRate(
             return
         }
         seeking = true
-        Log.i(FitProConnection.TAG, "hr: looking for $address")
+        Log.i(FitProConnection.TAG, "hr: looking for ${set.joinToString { it.name.ifBlank { it.address } }}")
 
         // One start and one stop per seek. Android silently throttles an app
         // that starts more than five scans in thirty seconds, and a throttled
@@ -321,6 +378,7 @@ class HeartRate(
             stopSeek()
             if (wanted.isNotBlank() && gatt == null && !busy()) {
                 Log.i(FitProConnection.TAG, "hr: not advertising, waiting in the background")
+                holding = wantedSet.firstOrNull()
                 open(adapter?.getRemoteDevice(wanted), autoConnect = true)
             }
         }, SEEK_MS)
@@ -341,8 +399,17 @@ class HeartRate(
         @SuppressLint("MissingPermission")
         override fun onScanResult(type: Int, result: ScanResult) {
             if (!seeking || gatt != null) return
+            val dev = result.device ?: return
+            val name = try { dev.name ?: result.scanRecord?.deviceName } catch (e: SecurityException) { null }
+            val set = wantedSet.ifEmpty { listOf(HrSensor(wanted, "")) }
+            if (!HrSensor.matches(set, dev.address, name)) return
             stopSeek()
-            open(result.device, autoConnect = false)
+            holding = set.firstOrNull { it.address.equals(dev.address, ignoreCase = true) }
+                ?: HrSensor(dev.address, name ?: "")
+            if (holding?.address?.equals(wanted, ignoreCase = true) != true) {
+                Log.i(FitProConnection.TAG, "hr: found ${name ?: "a sensor"} at a new address, taking it")
+            }
+            open(dev, autoConnect = false)
         }
 
         override fun onScanFailed(code: Int) {
@@ -398,6 +465,8 @@ class HeartRate(
     @SuppressLint("MissingPermission")
     fun disconnect() {
         wanted = ""
+        wantedSet = emptyList()
+        holding = null
         stopSeek()
         try {
             gatt?.close()

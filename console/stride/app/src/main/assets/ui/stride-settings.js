@@ -811,6 +811,20 @@
         draw();
         return s;
       }
+      if (has('hrPairFor')) {
+        var stravaSeg = el('div', 'sx-seg');
+        [['always', 'Automatic'], ['ask', 'Ask'], ['never', 'Never']].forEach(function (o) {
+          var b = el('button', (p.strava || 'always') === o[0] ? 'sx-on' : '', o[1]);
+          press(b, function () {
+            try { S = JSON.parse(bridge().setPersonValue(p.name, 'strava', o[0])); } catch (e) {}
+            editPerson(name);
+          });
+          stravaSeg.appendChild(b);
+        });
+        detail.appendChild(row('Strava',
+          'Send their walks to their own Strava account when the console is connected. ' +
+          'Ask shows a choice on the summary screen.', stravaSeg));
+      }
       detail.appendChild(row('Start as ' + global.STRIDE.esc(p.name),
         'Assume this person when the belt starts without anyone tapping a name.',
         press(el('button', 'sx-pill', 'MAKE DEFAULT'), function () {
@@ -863,12 +877,39 @@
         S.hr_source || 'auto')));
     sc.appendChild(g);
 
-    var g2 = group('Paired strap');
+    var g2 = group('Paired sensors');
     var pairedBox = el('div');
     g2.appendChild(pairedBox);
     sc.appendChild(g2);
 
-    var g3 = group('Add a strap');
+    /* Whose sensor the next PAIR is for. A person's own sensors are held only
+       while they walk; the console's shared strap is for everyone else. */
+    var owner = (function () {
+      var w = '';
+      try { w = JSON.parse(bridge().hrStatus()).walker || ''; } catch (e) {}
+      var names = (S.people || []).map(function (p) { return p.name; });
+      if (names.indexOf(w) >= 0) return w;
+      return names.length ? names[0] : '';
+    })();
+    var g3 = group('Add a sensor');
+    var ownerRow = el('div');
+    g3.appendChild(ownerRow);
+    function drawOwner() {
+      ownerRow.innerHTML = '';
+      var opts = [];
+      (S.people || []).forEach(function (p) { opts.push([p.name, global.STRIDE.esc(p.name)]); });
+      opts.push(['', 'Console (shared)']);
+      var seg = el('div', 'sx-seg');
+      opts.forEach(function (o) {
+        var b = el('button', o[0] === owner ? 'sx-on' : '', o[1]);
+        press(b, function () { owner = o[0]; drawOwner(); });
+        seg.appendChild(b);
+      });
+      ownerRow.appendChild(row('For',
+        'Each person can keep up to three: an armband, a watch in heart-rate broadcast, ' +
+        'a phone relaying a watch. Whichever is on when they start is used.', seg));
+    }
+    drawOwner();
     var scanBtn = press(el('button', 'sx-pill sx-go', 'SCAN'), function () {
       scanBtn.textContent = 'SCANNING';
       foundBox.innerHTML = '<div class="sx-empty"><span class="sx-state">' +
@@ -899,7 +940,10 @@
           d.address.slice(0, 8) + '</div><div class="sx-d">Heart rate service · ' +
           d.rssi + ' dBm</div></div>';
         r.appendChild(press(el('button', 'sx-pill sx-go', 'PAIR'), function () {
-          try { bridge().hrPair(d.address, d.name); } catch (e) {}
+          try {
+            if (has('hrPairFor')) S = JSON.parse(bridge().hrPairFor(owner, d.address, d.name));
+            else bridge().hrPair(d.address, d.name);
+          } catch (e) {}
           foundBox.innerHTML = '';
           scanBtn.textContent = 'SCAN';
           load(); drawPaired();
@@ -918,23 +962,38 @@
           'Bluetooth is off, or this console has none.<br>Without a strap there is no pulse unless your machine has grips.'));
         return;
       }
-      if (!st.address) {
+      /* Every sensor on the console, by owner. */
+      var all = [];
+      (S.people || []).forEach(function (p) {
+        (p.sensors || []).forEach(function (x) { all.push({ owner: p.name, address: x.address, name: x.name }); });
+      });
+      if (st.address) all.push({ owner: '', address: st.address, name: st.name });
+      if (st.guest) all.push({ owner: 'Guest', address: st.guest.address, name: st.guest.name });
+      if (!all.length) {
         pairedBox.appendChild(el('div', 'sx-empty',
-          'No strap paired.<br>Put yours on and scan.'));
+          'No sensor paired.<br>Put yours on, choose who it is for, and scan.'));
         return;
       }
-      var r = el('div', 'sx-dev' + (st.connected ? ' sx-on' : ''));
-      var bits = [st.connected ? 'Connected' : 'Not in range'];
-      if (st.battery >= 0) bits.push('battery ' + st.battery + '%');
-      r.innerHTML = '<div class="sx-dn"><div class="sx-n">' + (st.name || 'Strap') +
-        ' · ' + st.address.slice(0, 8) + '</div><div class="sx-d">' + bits.join(' · ') +
-        '</div></div><div class="sx-bpm">' + (st.bpm > 0 ? st.bpm : '—') +
-        ' <small>bpm</small></div>';
-      r.appendChild(press(el('button', 'sx-pill sx-warn', 'FORGET'), function () {
-        try { bridge().hrForget(); } catch (e) {}
-        load(); drawPaired();
-      }));
-      pairedBox.appendChild(r);
+      var held = st.holding ? String(st.holding.address).toUpperCase() : '';
+      all.forEach(function (x) {
+        var live = st.connected && held === String(x.address).toUpperCase();
+        var r = el('div', 'sx-dev' + (live ? ' sx-on' : ''));
+        var bits = [x.owner ? global.STRIDE.esc(x.owner) : 'Console (shared)',
+                    live ? 'Connected' : 'Not connected'];
+        if (live && st.battery >= 0) bits.push('battery ' + st.battery + '%');
+        r.innerHTML = '<div class="sx-dn"><div class="sx-n">' + global.STRIDE.esc(x.name || 'Sensor') +
+          ' · ' + String(x.address).slice(0, 8) + '</div><div class="sx-d">' + bits.join(' · ') +
+          '</div></div><div class="sx-bpm">' + (live && st.bpm > 0 ? st.bpm : '—') +
+          ' <small>bpm</small></div>';
+        r.appendChild(press(el('button', 'sx-pill sx-warn', 'FORGET'), function () {
+          try {
+            if (has('hrForgetFor')) S = JSON.parse(bridge().hrForgetFor(x.owner, x.address));
+            else bridge().hrForget();
+          } catch (e) {}
+          load(); drawPaired();
+        }));
+        pairedBox.appendChild(r);
+      });
     }
 
     drawPaired();

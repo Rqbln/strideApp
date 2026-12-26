@@ -605,6 +605,13 @@ class MainActivity : Activity() {
      */
     @Volatile private var walkerPerson: Settings.Person? = null
 
+    /**
+     * A guest's own sensor, paired from the welcome screen for one walk. Held
+     * in memory only: never saved, never offered to anyone else, dropped when
+     * the walk ends or somebody else is chosen.
+     */
+    @Volatile private var guestSensor: HrSensor? = null
+
     private fun refreshWalkerHrMax() {
         walkerPerson = cfg.person(walker)
         walkerHrMax = walkerPerson?.maxPulse ?: 0
@@ -1449,8 +1456,10 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface fun setWalker(name: String) {
+            if (name != Settings.GUEST) guestSensor = null
             walker = name
             refreshWalkerHrMax()
+            applyStrap()
             Log.i(TAG, "walker: $name")
         }
 
@@ -1536,6 +1545,7 @@ class MainActivity : Activity() {
                         ?.takeIf { it in 25.0..250.0 } ?: 0.0)
                     "hr_max_set" -> p.copy(hrMaxSet = value.toIntOrNull()
                         ?.takeIf { it in Settings.HR_MAX_RANGE } ?: 0)
+                    "strava" -> p.copy(strava = value.takeIf { it in Settings.STRAVA_MODES } ?: p.strava)
                     "zones" -> p.copy(zones = value.split(',')
                         .mapNotNull { it.trim().toIntOrNull() }
                         .takeIf { z -> z.size == 5 && z.zipWithNext().all { it.first < it.second } &&
@@ -1593,6 +1603,45 @@ class MainActivity : Activity() {
             strap.disconnect()
             cfg.forgetStrap()
             Log.i(TAG, "hr: strap forgotten")
+            applyStrap()
+        }
+
+        /**
+         * Pair a sensor for [owner]: a person's name, [Settings.GUEST] for this
+         * walk only, or "" for the console's shared strap. A person keeps up to
+         * [Settings.MAX_SENSORS]; pairing the same address again only renames it.
+         */
+        @JavascriptInterface fun hrPairFor(owner: String, address: String, name: String): String {
+            strap.stopScan()
+            val sensor = HrSensor(address, name)
+            when {
+                owner == Settings.GUEST -> guestSensor = sensor
+                owner.isBlank() -> cfg.saveStrap(address, name)
+                else -> cfg.savePeople(cfg.people().map { p ->
+                    if (p.name != owner) p
+                    else p.copy(sensors = (p.sensors.filterNot { it.address.equals(address, true) } + sensor)
+                        .takeLast(Settings.MAX_SENSORS))
+                })
+            }
+            refreshWalkerHrMax()
+            applyStrap()
+            Log.i(TAG, "hr: paired $name for ${owner.ifBlank { "the console" }}")
+            return cfg.json().toString()
+        }
+
+        @JavascriptInterface fun hrForgetFor(owner: String, address: String): String {
+            when {
+                owner == Settings.GUEST -> guestSensor = null
+                owner.isBlank() -> cfg.forgetStrap()
+                else -> cfg.savePeople(cfg.people().map { p ->
+                    if (p.name != owner) p
+                    else p.copy(sensors = p.sensors.filterNot { it.address.equals(address, true) })
+                })
+            }
+            refreshWalkerHrMax()
+            applyStrap()
+            Log.i(TAG, "hr: forgot a sensor of ${owner.ifBlank { "the console" }}")
+            return cfg.json().toString()
         }
 
         // --- headphones (fork-only; see Headphones.kt) ---
@@ -1632,6 +1681,9 @@ class MainActivity : Activity() {
             .put("battery", strap.battery)
             .put("name", cfg.hrName())
             .put("address", cfg.hrAddr())
+            .put("walker", walker)
+            .put("holding", strap.holding?.let { JSONObject().put("address", it.address).put("name", it.name) })
+            .put("guest", guestSensor?.let { JSONObject().put("address", it.address).put("name", it.name) })
             .toString()
 
         /** What the board says it can do. Reported, never set — see Settings. */
@@ -1781,10 +1833,22 @@ class MainActivity : Activity() {
         window.attributes = window.attributes.apply { screenBrightness = cfg.brightness() }
     }
 
+    /**
+     * The sensors for whoever is walking: their own if they have any, a
+     * guest's for this walk, otherwise the console's shared strap.
+     */
+    private fun wantedSensors(): List<HrSensor> {
+        val p = walkerPerson
+        if (p != null && p.sensors.isNotEmpty()) return p.sensors
+        if (walker == Settings.GUEST) guestSensor?.let { return listOf(it) }
+        val a = cfg.hrAddr()
+        return if (a.isBlank()) emptyList() else listOf(HrSensor(a, cfg.hrName()))
+    }
+
     /** Hold a connection only when a strap could actually be used. */
     private fun applyStrap() {
-        if (cfg.hrSource() == "grips" || cfg.hrAddr().isBlank()) strap.disconnect()
-        else strap.connect(cfg.hrAddr())
+        val want = if (cfg.hrSource() == "grips") emptyList() else wantedSensors()
+        if (want.isEmpty()) strap.disconnect() else strap.connectAny(want)
     }
 
     /**
@@ -2209,6 +2273,12 @@ class MainActivity : Activity() {
         ))
         if (earned.isNotEmpty()) Log.i(TAG, "achievements: ${earned.joinToString("; ")}")
         finishRecording()
+        // A guest's sensor was for this walk only.
+        if (walker == Settings.GUEST && guestSensor != null) {
+            guestSensor = null
+            applyStrap()
+            Log.i(TAG, "hr: guest sensor forgotten")
+        }
         if (stopping) return          // the wind-down parks the machine after it
         rampReason = ""
         targetKph = 0.0
