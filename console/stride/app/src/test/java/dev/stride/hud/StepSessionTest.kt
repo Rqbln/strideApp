@@ -72,4 +72,18 @@ class StepSessionTest {
         rejected(session("[]"), "empty")
         rejected(session("""[{"duration_s":60,"speed_kmh":10}]""").replace("2026-12-28-threshold", "Bad Id"), "id")
     }
+
+    /** What the relay serves: the session plus warnings, file_id, estimated_duration_s, and speed next to pace. */
+    @Test fun relay_output_is_accepted_and_matches_its_estimate() {
+        val r = StepSession.resolve("""{"format":"stride-session/2","id":"2026-12-28-test-easy","profile":"alex",
+            "name":"Test - easy 20 min","date":"2026-12-28","notes":"Pipeline test.","estimated_duration_s":1157,
+            "steps":[{"label":"Warm-up","duration_s":300,"speed_kmh":8,"incline_pct":1},
+              {"label":"Easy","repeat":2,"steps":[
+                {"label":"Steady","duration_s":240,"speed_kmh":10,"pace":"6:00","incline_pct":1},
+                {"label":"Walk","duration_s":60,"speed_kmh":5,"incline_pct":1}]},
+              {"label":"Cool-down","distance_m":500,"speed_kmh":7,"incline_pct":0}],
+            "warnings":[],"file_id":"abc123"}""", c1750)
+        assertEquals(6, r.steps.size)
+        assertEquals(1157.0, r.totalSec.toDouble(), 2.0)
+    }
 }
