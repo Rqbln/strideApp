@@ -2964,6 +2964,7 @@ class MainActivity : Activity() {
         // proxy is up. Started here rather than on first use so that works.
         headphones.start()
         cloud.start()
+        // provision.json is read in onResume, which follows onCreate.
 
         // Before the page exists, so no walk can have started yet: anything
         // still open on disk was cut off by a kill or a power cut.
@@ -4517,6 +4518,47 @@ class MainActivity : Activity() {
         ftms.start()
     }
 
+
+    /**
+     * Apply a provision.json pushed over adb, then delete it. See [Provision].
+     * Settings and people only: nothing here can start the belt.
+     */
+    private fun checkProvision() {
+        val f = File(getExternalFilesDir(null) ?: return, Provision.FILE)
+        if (!f.exists()) return
+        val text = try { f.readText() } catch (e: Exception) { "" }
+        f.delete()
+        val plan = Provision.parse(text)
+        plan.relayUrl?.let { cfg.set(Settings.RELAY_URL, it) }
+        plan.relayToken?.let { cfg.set(Settings.RELAY_TOKEN, it) }
+        for (pp in plan.people) {
+            if (cfg.people().none { it.name.equals(pp.name, true) }) cfg.addPerson(pp.name)
+            cfg.savePeople(cfg.people().map { if (it.name.equals(pp.name, true)) Provision.merge(it, pp) else it })
+        }
+        Log.i(TAG, "provision: relay url ${plan.relayUrl != null}, token ${plan.relayToken != null}, " +
+                "people ${plan.people.map { it.name }}, notes ${plan.notes}")
+        refreshWalkerHrMax()
+        if (plan.relayUrl != null || plan.relayToken != null) cloud.fetchSoon()
+
+        val pairing = plan.people.filter { it.pairPrefixes.isNotEmpty() }
+        if (pairing.isEmpty()) return
+        strap.scan()
+        web.postDelayed({
+            val found = strap.found()
+            Log.i(TAG, "provision: sensors seen ${found.map { "${it.name} (${it.rssi})" }}")
+            for (pp in pairing) {
+                val picked = Provision.pick(pp.pairPrefixes, found)
+                cfg.savePeople(cfg.people().map { p ->
+                    if (!p.name.equals(pp.name, true)) p
+                    else p.copy(sensors = (p.sensors.filterNot { s -> picked.any { it.address.equals(s.address, true) } } +
+                            picked).takeLast(Settings.MAX_SENSORS))
+                })
+                Log.i(TAG, "provision: ${pp.name} paired ${picked.map { it.name }} for ${pp.pairPrefixes}")
+            }
+            applyStrap()
+        }, HeartRate.SCAN_MS + 500)
+    }
+
     /*
      * The switch button flips direction on these. Immersive mode is set again
      * on the way back because another app showing its bars can leave them
@@ -4541,6 +4583,7 @@ class MainActivity : Activity() {
             finish()
             return
         }
+        checkProvision()
         window.decorView.systemUiVisibility =
             View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
