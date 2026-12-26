@@ -1,6 +1,35 @@
 # STRIDE
 
-## Fork-related info
+## This fork: `Rqbln/strideApp` — a shared, multi-runner treadmill
+
+Built on [robgmills/strideApp](https://github.com/robgmills/strideApp) (itself
+[gregaiello](https://github.com/gregaiello/strideApp)'s X22i work merged with
+[keranm/strideApp](https://github.com/keranm/strideApp) v0.9.0), for a
+**NordicTrack Commercial 1750 with a Gen 7 console** (Android 13) that several
+runners share.
+
+**What it adds so far (`0.9.7-rq.1`, branch `main-rq`):**
+- Upstream v0.9.6 Gen 7 install fixes, and upstream v0.9.7's safety change ported
+  by hand: **no workout starts or resumes without a connected motor board**, a
+  screen says why, and Android's USB permission is asked three times, then left
+  to an ASK AGAIN button. The fork's structured sessions are guarded too.
+
+**Where it is going:**
+1. **Profiles v2.** "Who's running?" at every start, with a heart-rate sensor and
+   Strava preference per runner, and a **guest** profile that can pair its own
+   Bluetooth devices for one session.
+2. **Workouts sent from outside.** A free-form step format (`stride-session/2`:
+   time or distance, pace or speed, grade, repeats), one list per runner, filled
+   from Google Drive through a small Google Apps Script relay. The console
+   only ever *lists* a workout: the belt moves when START is pressed on the console.
+3. **Automatic upload.** Each finished run goes as a `.fit` to that runner's own
+   Strava, and history shows on the console.
+
+No secrets or personal data live in this repository. See [CLAUDE.md](CLAUDE.md)
+for how the code is laid out, how to build it, and the safety rules every change
+follows. The APK is built and signed by the owner; there is no public release.
+
+## Inherited fork info (gregaiello / robgmills)
 
 **Original project from keranm/strideApp and slightly adapted for the x22i, tested and currently working**
 
