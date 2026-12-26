@@ -610,6 +610,7 @@
     ui: 'M3 4h18v14H3zM3 9h18M9 9v9',
     screen: 'M3 4h18v12H3zM8 20h8M12 16v4',
     routes: 'M3 18l6-3 6 3 6-3V6l-6 3-6-3-6 3zM9 15V6M15 18V9',
+    cloud: 'M7 18h10a4 4 0 000-8 6 6 0 00-11.6 1.5A3.5 3.5 0 007 18z',
     about: 'M12 22a10 10 0 100-20 10 10 0 000 20zM12 10v7M12 7h.01'
   };
 
@@ -619,6 +620,7 @@
     ['hp',     'Headphones',     paneHeadphones],
     ['deck',   'Treadmill',      paneDeck],
     ['routes', 'My routes',      paneRoutes],
+    ['cloud',  'Drive & Strava', paneCloud],
 
     ['ui',     'Interface',      paneUi],
     ['screen', 'Display',        paneScreen],
@@ -862,6 +864,52 @@
     // under it are the same person from the first frame.
     if (findPerson(S.default_walker)) editPerson(S.default_walker); else drawPeople();
     drawDefault();
+  }
+
+  // --- Drive & Strava (fork-only; see CloudSync.kt) ---
+  /* The relay is a Google Apps Script web app. The console knows only its URL
+     and a token; Google and Strava secrets stay in the script. */
+  function paneCloud(pane) {
+    var sc = head(pane, 'Drive & Strava',
+      'Workouts sent to your Google Drive show up under Sessions for whoever is walking, ' +
+      'and each walk goes back to the Drive and to the walker\u2019s own Strava.');
+    if (!has('cloudStatus')) return;
+    var g = group('Relay');
+    g.appendChild(row('Address', 'The relay\u2019s web-app URL, ending in /exec.',
+      field('relay_url', S.relay_url)));
+    g.appendChild(row('Token', 'The long code the relay printed at setup. Never shown again here.',
+      field('relay_token', S.relay_token_set ? SECRET_MASK : '', false, 'password')));
+    sc.appendChild(g);
+
+    var g2 = group('Status');
+    var stateBox = el('div');
+    g2.appendChild(stateBox);
+    g2.appendChild(row('Fetch workouts', 'Done on its own every ten minutes.',
+      press(el('button', 'sx-pill', 'FETCH'), function () {
+        try { bridge().cloudFetchNow(); } catch (e) {}
+        setTimeout(draw, 4000);
+      })));
+    g2.appendChild(row('Send walks', 'Walks waiting to go to the Drive and Strava.',
+      press(el('button', 'sx-pill', 'SEND NOW'), function () {
+        try { bridge().cloudSendNow(); } catch (e) {}
+        setTimeout(draw, 6000);
+      })));
+    sc.appendChild(g2);
+
+    function draw() {
+      var st = {};
+      try { st = JSON.parse(bridge().cloudStatus()); } catch (e) {}
+      var bits = [];
+      if (!st.configured) bits.push('Not set up');
+      else bits.push(st.busy ? 'Working\u2026' : (st.note || 'Ready'));
+      if (st.pending) bits.push(st.pending + ' walk(s) waiting');
+      if (st.last_strava) bits.push('Last Strava: ' + global.STRIDE.esc(st.last_strava));
+      if (st.last_fetch_ms) bits.push('fetched ' + new Date(st.last_fetch_ms).toLocaleTimeString());
+      stateBox.innerHTML = '';
+      stateBox.appendChild(el('div', 'sx-empty', global.STRIDE.esc(bits.join(' \u00b7 '))));
+    }
+    draw();
+    pane.sxTick = draw;
   }
 
   // --- heart rate ---

@@ -90,6 +90,9 @@ class Settings(context: Context) {
         const val FIT_IDENTITY = "fit_identity"
         /** Where NasCopy sends each .fit. The password is never one of these. */
         const val NAS_HOST = "nas_host"
+        /** The Google Apps Script relay (Drive workouts, Strava): its /exec URL and token. */
+        const val RELAY_URL = "relay_url"
+        const val RELAY_TOKEN = "relay_token"
         const val NAS_PORT = "nas_port"
         const val NAS_USER = "nas_user"
         /** Blank = the NAS account's home; relative = inside it; /absolute as is. */
@@ -394,6 +397,9 @@ class Settings(context: Context) {
      */
     fun fitIdentity(): String = prefs.getString(FIT_IDENTITY, "barometric") ?: "barometric"
 
+    fun relayUrl(): String = (prefs.getString(RELAY_URL, "") ?: "").trim()
+    fun relayToken(): String = (prefs.getString(RELAY_TOKEN, "") ?: "").trim()
+
     fun nasHost(): String = (prefs.getString(NAS_HOST, "") ?: "").trim()
     fun nasPort(): Int = prefs.getInt(NAS_PORT, 22).takeIf { it in 1..65535 } ?: 22
     fun nasUser(): String = (prefs.getString(NAS_USER, "") ?: "").trim()
@@ -433,6 +439,9 @@ class Settings(context: Context) {
         .put(KEEP_AWAKE, keepAwake())
         .put(SWITCH_APP, switchApp())
         .put(FIT_IDENTITY, fitIdentity())
+        .put(RELAY_URL, relayUrl())
+        // The token itself never goes to the page: only whether there is one.
+        .put("relay_token_set", relayToken().isNotEmpty())
         .put(NAS_HOST, nasHost())
         .put(NAS_PORT, nasPort())
         .put(NAS_USER, nasUser())

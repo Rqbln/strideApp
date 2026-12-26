@@ -486,6 +486,20 @@ class MainActivity : Activity() {
     private val ftms by lazy { Ftms(this) }
     private val nas by lazy { NasCopy(this, cfg) { routes.acceptNas(it) } }
 
+    /** Workouts from the Drive relay, and finished walks back to it; see CloudSync. */
+    private val cloud by lazy {
+        CloudSync(cfg, filesDir, getExternalFilesDir("import") ?: File(filesDir, "import"))
+    }
+
+    /** The relay workout being run, so its file can be moved to done/ at the end. */
+    @Volatile private var planWorkoutId: String? = null
+
+    /** What the relay needs about a finished walk, kept until its .fit exists. */
+    private data class UploadMeta(val profile: String, val workoutId: String?, val name: String,
+                                  val description: String, val startedAt: String,
+                                  val summary: JSONObject, val upload: String)
+    private val uploadMeta = java.util.concurrent.ConcurrentHashMap<String, UploadMeta>()
+
     @Volatile private var running = false
     /** Kept so [onDestroy] can wait for the loop to let go of USB before it
      *  sends the last stop itself. Two threads on one endpoint mix frames. */
@@ -1014,6 +1028,71 @@ class MainActivity : Activity() {
 
         // --- structured sessions (fork-only, 2026-11-21; see Sessions.kt) ---
         @JavascriptInterface fun sessionsJson(): String = sessions.json()
+
+        /**
+         * The current walker's workouts from the relay (or the import folder),
+         * each resolved against this board's limits for a preview. A file that
+         * does not validate is listed with its reason and cannot be started.
+         */
+        @JavascriptInterface fun myWorkoutsJson(): String {
+            val id = walkerPerson?.id ?: return "[]"
+            val lim = StepSession.Limits(minKph, maxKph, minGrade, maxGrade)
+            return JSONArray().apply {
+                cloud.workouts(id).forEach { w ->
+                    val o = JSONObject().put("id", w.optString("id")).put("name", w.optString("name"))
+                        .put("date", w.optString("date")).put("notes", w.optString("notes"))
+                        .put("warnings", w.optJSONArray("warnings") ?: JSONArray())
+                    try {
+                        val r = StepSession.resolve(w, lim)
+                        o.put("minutes", Math.round(r.totalSec / 60.0))
+                        o.put("steps", JSONArray().apply {
+                            r.steps.forEach { st ->
+                                put(JSONObject().put("label", st.label).put("sec", st.seconds)
+                                    .put("kph", st.kph).put("end_kph", st.endKph)
+                                    .put("grade", st.incline).put("end_grade", st.endIncline))
+                            }
+                        })
+                    } catch (e: StepSession.Invalid) {
+                        o.put("error", e.message)
+                    }
+                    put(o)
+                }
+            }.toString()
+        }
+
+        /** Start one of [myWorkoutsJson]. The same gates as any other start. */
+        @JavascriptInterface fun chooseMyWorkout(id: String) {
+            if (dmk || refuseStart()) return
+            val person = walkerPerson ?: return
+            val w = cloud.find(person.id, id) ?: run { Log.w(TAG, "workout: $id not found"); return }
+            val r = try { StepSession.resolve(w, StepSession.Limits(minKph, maxKph, minGrade, maxGrade)) }
+                catch (e: StepSession.Invalid) { Log.w(TAG, "workout: $id rejected (${e.message})"); return }
+            clearPlan()
+            planSteps = r.steps
+            planName = r.name
+            planWorkoutId = r.id
+            planIsSession = true
+            inclineAuto = true
+
+            workout = WORKOUT
+            resetSession()
+            startRecording()
+            session = Session.ACTIVE
+            activeSince = SystemClock.elapsedRealtime()
+            phaseEndsAt = 0L
+            targetKph = 0.0
+            rampTo = 0.0
+            rampReason = ""
+            pendingWrite = mapOf(FitPro.Field.WORKOUT_MODE to FitPro.Mode.RUNNING.toDouble())
+            Log.i(TAG, "workout: ${r.name} (${r.id}), ${r.steps.size} steps, " +
+                    "${"%.0f".format(r.totalSec / 60)} min, clamped to $minKph..$maxKph km/h, $minGrade..$maxGrade %")
+            pushPlan()
+            repaint()
+        }
+
+        @JavascriptInterface fun cloudStatus(): String = cloud.status().toString()
+        @JavascriptInterface fun cloudFetchNow() = cloud.fetchSoon()
+        @JavascriptInterface fun cloudSendNow() = cloud.sendSoon()
         /** Insert or replace by id; returns the id, or "" if it did not validate. */
         @JavascriptInterface fun saveSession(json: String): String = sessions.save(json)
         @JavascriptInterface fun deleteSession(id: String) = sessions.delete(id)
@@ -2320,6 +2399,7 @@ class MainActivity : Activity() {
     }
 
     private fun clearPlan() {
+        planWorkoutId = null
         route = null
         planName = ""
         planSteps = emptyList()
@@ -2689,6 +2769,34 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Note what the relay will need about this walk, before the plan and the
+     * totals are cleared. Household members only: a guest's walk is never sent.
+     */
+    private fun rememberUpload(rec: File) {
+        val p = walkerPerson ?: return
+        val started = sessionStartWall()
+        val iso = if (started > 0) java.time.OffsetDateTime.ofInstant(
+            java.time.Instant.ofEpochMilli(started), java.time.ZoneId.systemDefault()).toString() else ""
+        val name = planName.ifEmpty { "Treadmill run" }
+        val km = sessionDistance / 1000.0
+        val desc = buildString {
+            append("Treadmill · NordicTrack via STRIDE")
+            if (planWorkoutId != null) append(" · planned workout")
+            append(String.format(java.util.Locale.ROOT, "\n%.2f km in %d min", km, accumulatedMs / 60000))
+            if (pulseSamples > 0) append(" · HR ${avgPulseNow()} avg / $maxPulse max")
+        }
+        val summary = JSONObject()
+            .put("distance_m", sessionDistance).put("elapsed_s", accumulatedMs / 1000.0)
+            .put("calories", sessionCalories).put("climb_m", climbM)
+            .put("max_kph", maxSpeed).put("max_incline", maxIncline)
+            .put("avg_hr", if (pulseSamples > 0) avgPulseNow() else 0).put("max_hr", maxPulse)
+            .put("workout_id", planWorkoutId ?: JSONObject.NULL)
+        val upload = when (p.strava) { "always" -> "yes"; else -> "no" }
+        uploadMeta[rec.name] = UploadMeta(p.id, planWorkoutId, name, desc, iso, summary, upload)
+        planWorkoutId?.let { cloud.markDone(it) }
+    }
+
     /** Close the last lap and the file, or throw the file away if the walk
      *  was too short for History to count it. */
     private fun finishRecording() {
@@ -2707,6 +2815,7 @@ class MainActivity : Activity() {
             } else {
                 r.finish("done", sessionStartWall(), sessionCalories)
                 Log.i(TAG, "recording: saved ${r.file.name}")
+                rememberUpload(r.file)
                 summaryWalk = PhoneShare.WalkFile.Writing
                 exportFit(r.file, forSummary = true)
             }
@@ -2741,6 +2850,10 @@ class MainActivity : Activity() {
                 made?.let {
                     Log.i(TAG, "fit: wrote ${it.name}")
                     nas.enqueue(it, Recording.read(rec).walker)
+                    uploadMeta.remove(rec.name)?.let { m ->
+                        cloud.enqueue(it, m.profile, m.workoutId, m.name, m.description,
+                            m.startedAt, m.summary, m.upload)
+                    }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "fit: export failed for ${rec.name}", e)
@@ -2766,7 +2879,7 @@ class MainActivity : Activity() {
     /** On the export thread, after each export: the console keeps ten walks. */
     private fun pruneFits() {
         try {
-            val gone = FitExport.prune(fitDir, recordingsDir, nas.pendingNames())
+            val gone = FitExport.prune(fitDir, recordingsDir, nas.pendingNames() + cloud.pendingFits())
             if (gone.isNotEmpty()) Log.i(TAG, "fit: ring of ${FitExport.KEEP}, dropped ${gone.joinToString()}")
         } catch (e: Exception) {
             Log.w(TAG, "fit: could not prune", e)
@@ -2780,6 +2893,7 @@ class MainActivity : Activity() {
         if (r != null) {
             try {
                 r.finish("interrupted", sessionStartWall(), sessionCalories)
+                rememberUpload(r.file)
                 // A long walk left without a summary is still a walk; the
                 // export's own bar keeps a false start from becoming a file.
                 exportFit(r.file)
@@ -2849,6 +2963,7 @@ class MainActivity : Activity() {
         // Reconnects headphones left on from the last walk, once the A2DP
         // proxy is up. Started here rather than on first use so that works.
         headphones.start()
+        cloud.start()
 
         // Before the page exists, so no walk can have started yet: anything
         // still open on disk was cut off by a kill or a power cut.

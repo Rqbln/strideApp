@@ -708,10 +708,39 @@
     return null;
   }
 
+  /* Workouts sent from outside (the Drive relay, or adb push) for whoever is
+     walking. Listed above the saved ones; selected as "w:<id>". */
+  function loadWorkouts() {
+    var list = [];
+    try { if (has('myWorkoutsJson')) list = JSON.parse(bridge().myWorkoutsJson()) || []; } catch (e) { list = []; }
+    return list;
+  }
+
+  function findWorkout(list, id) {
+    for (var i = 0; i < list.length; i++) if ('w:' + list[i].id === id) return list[i];
+    return null;
+  }
+
+  /* Bars, one per step, as tall as its speed. */
+  function workoutSvg(w, width, height) {
+    var steps = w.steps || [], total = 0, max = 1, x = 0, out = '';
+    steps.forEach(function (st) { total += st.sec; max = Math.max(max, st.kph, st.end_kph); });
+    if (!total) return '';
+    steps.forEach(function (st) {
+      var bw = Math.max(1, st.sec / total * width);
+      var bh = Math.max(2, (st.kph + st.end_kph) / 2 / max * height);
+      out += '<rect x="' + x.toFixed(1) + '" y="' + (height - bh).toFixed(1) + '" width="' +
+        Math.max(0.5, bw - 1).toFixed(1) + '" height="' + bh.toFixed(1) + '" fill="currentColor" opacity=".7"/>';
+      x += bw;
+    });
+    return '<svg width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '">' + out + '</svg>';
+  }
+
   function showList() {
     closeKeyboard();
     loadSessions();
-    if (!findSession(selectedId)) selectedId = '';
+    var workouts = loadWorkouts();
+    if (!findSession(selectedId) && !findWorkout(workouts, selectedId)) selectedId = '';
 
     view.innerHTML = '';
     var top = el('div', 'ss-top');
@@ -728,6 +757,28 @@
     var startBtn, m = msgEl();
     var paintStart = function () { startBtn.classList.toggle('ss-off', !selectedId); };
 
+    if (workouts.length) {
+      sc.appendChild(el('div', 'ss-ikind', 'MY WORKOUTS'));
+      workouts.forEach(function (w) {
+        var key = 'w:' + w.id;
+        var r = el('div', 'ss-item' + (key === selectedId ? ' ss-on' : ''));
+        r.appendChild(el('div', 'ss-iname', esc(w.name || 'Untitled')));
+        r.appendChild(el('div', 'ss-ikind', w.error ? 'Cannot run: ' + esc(w.error)
+          : esc(w.date || '') + (w.warnings && w.warnings.length ? ' · ' + esc(w.warnings.join(' · ')) : '')));
+        r.appendChild(el('div', 'ss-imin', (w.minutes || 0) + '<small>min</small>'));
+        r.appendChild(el('div', 'ss-ispark', workoutSvg(w, 170, 44)));
+        press(r, function () {
+          if (w.error) { say(m, 'This workout did not pass the checks: ' + w.error, true); return; }
+          selectedId = key;
+          [].forEach.call(sc.querySelectorAll('.ss-item'), function (x) { x.classList.remove('ss-on'); });
+          r.classList.add('ss-on');
+          say(m, w.notes ? esc(w.notes) : '');
+          paintStart();
+        });
+        sc.appendChild(r);
+      });
+      sc.appendChild(el('div', 'ss-ikind', 'SAVED ON THIS CONSOLE'));
+    }
     if (!sessions.length) {
       sc.appendChild(el('div', 'ss-empty',
         'No saved sessions yet.<br>Make one with + NEW INTERVALS or + NEW PROGRESSION below.'));
@@ -764,6 +815,12 @@
     foot.appendChild(el('div', 'ss-gap'));
     foot.appendChild(m);
     startBtn = press(el('button', 'ss-pill ss-big ss-go', 'START'), function () {
+      var w = findWorkout(workouts, selectedId);
+      if (w) {
+        try { bridge().chooseMyWorkout(w.id); } catch (e) { say(m, 'The console would not start this workout.', true); return; }
+        hide();
+        return;
+      }
       var s = findSession(selectedId);
       if (!s) { say(m, 'Choose a session first.'); return; }
       start(s, m);
