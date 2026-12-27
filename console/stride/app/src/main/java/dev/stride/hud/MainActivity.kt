@@ -1848,7 +1848,11 @@ class MainActivity : Activity() {
                     // which STRIDE never sets and which can be 0.
                     screenBrightness = if (on && !native) 0.02f else cfg.brightness()
                 }
-                Log.i(TAG, "screen: ${if (on) "sleep" else "awake"} (${if (native) "native" else "dim fallback"})")
+                // Off at once when we may: Android's own timeout first dims the
+                // backlight to 5 %, and this panel buzzes down there.
+                val now = on && native && ScreenAdmin.screenOff(this@MainActivity)
+                Log.i(TAG, "screen: ${if (on) "sleep" else "awake"} (" +
+                        "${if (now) "off now" else if (native) "system timeout" else "dim fallback"})")
             }
         }
 
