@@ -2982,6 +2982,12 @@ class MainActivity : Activity() {
         headphones.start()
         cloud.start()
         // provision.json is read in onResume, which follows onCreate.
+        // The panel may sleep; the console may not. Mains powered, so the CPU
+        // and Wi-Fi stay up with the screen off: the board link, the relay
+        // sync and adb over Wi-Fi all need them (seen 2026-12-27: with the
+        // panel off, Wi-Fi dropped and wireless debugging turned itself off).
+        keepAlive.acquire()
+        wifiLock.acquire()
 
         // Before the page exists, so no walk can have started yet: anything
         // still open on disk was cut off by a kill or a power cut.
@@ -4132,6 +4138,17 @@ class MainActivity : Activity() {
     }
     private var wakeSig = ""
 
+    @Suppress("DEPRECATION")
+    private val keepAlive by lazy {
+        power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "stride:alive").apply { setReferenceCounted(false) }
+    }
+    @Suppress("DEPRECATION")
+    private val wifiLock by lazy {
+        (applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
+            .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "stride:wifi")
+            .apply { setReferenceCounted(false) }
+    }
+
     /** True when Android is allowed to turn the panel off on its own. */
     private fun systemCanSleep(): Boolean = try {
         val stayOn = android.provider.Settings.Global.getInt(contentResolver,
@@ -4645,6 +4662,8 @@ class MainActivity : Activity() {
             return
         }
         checkProvision()
+        // Back from a dark panel: workouts may have been added meanwhile.
+        cloud.fetchSoon()
         window.decorView.systemUiVisibility =
             View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -4671,6 +4690,8 @@ class MainActivity : Activity() {
         if (duplicate) { super.onDestroy(); return }
         if (live === this) live = null
         if (liveLock.isHeld) liveLock.release()
+        if (keepAlive.isHeld) keepAlive.release()
+        if (wifiLock.isHeld) wifiLock.release()
         stepWarn.hide()
         // Closed here while the corrected start is still known. Left to the
         // next start-up sweep, the file would lose it and keep only the raw,
