@@ -10,6 +10,8 @@
          after a power cycle is the normal case, not a recovery case — see
          BootReceiver. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Native screen sleep: hold the panel on during a walk, wake it when the treadmill is used. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Bluetooth heart rate straps.
 

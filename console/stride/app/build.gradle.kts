@@ -28,8 +28,8 @@ android {
         // Bumped per release, because the About screen is the only place
         // anyone can see which build is on a console, and "0.1-spike · build 1"
         // was still being shown four months and one published repo later.
-        versionCode = 8
-        versionName = "0.9.7-rq.3"
+        versionCode = 9
+        versionName = "0.9.7-rq.4"
     }
     /*
      * A release build is what belongs on a treadmill.

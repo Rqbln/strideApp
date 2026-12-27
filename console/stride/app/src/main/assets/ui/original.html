@@ -982,7 +982,8 @@ function showScreen(mode){
 /* --- sleep ---------------------------------------------------------------
    Console lives in the room; at rest it should be dark, not a glowing slab.
    Only sleeps when no workout is in progress. */
-const SLEEP_AFTER_MS = 5 * 60 * 1000;
+/* Settings → Sleep after, read each time so a change applies at once. */
+function sleepAfterMs(){ try { return Stride.sleepMs() || 300000; } catch (e) { return 300000; } }
 /* performance.now(), not Date.now(): this is a duration, and the console's
    clock is not a reliable way to measure one. The board boots with its RTC at
    2009 and NTP corrects it a minute or two later — a seventeen-year jump, mid
@@ -1022,7 +1023,7 @@ document.addEventListener('mousedown',  markActivity, {capture:true});
 setInterval(() => {
   const idle = performance.now() - lastTouch;
   const restful = shownMode === 'welcome' || shownMode === 'summary' || shownMode === null;
-  if (!asleep && restful && idle > SLEEP_AFTER_MS){
+  if (!asleep && restful && idle > sleepAfterMs()){
     // Settings sits above the sleep screen. Sleeping underneath it left a
     // dimmed panel that taps on Settings could never wake, so close it first.
     if (window.STRIDE_SETTINGS && STRIDE_SETTINGS.isOpen()) STRIDE_SETTINGS.close();

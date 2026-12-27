@@ -1370,7 +1370,8 @@
 
     var g = group('');
     g.appendChild(row('Sleep after',
-      'Shows a clock. Any tap wakes it, and the belt never sleeps mid-walk.',
+      'Then the screen turns off. The power button, a treadmill key or the safety key ' +
+      'wakes it. Never mid-walk.',
       stepper('sleep_min', S.sleep_min || 5, 1, 60, 1, 'min')));
     g.appendChild(row('Clock', '',
       segment('clock_24', [['true', '24 hour'], ['false', '12 hour']],
@@ -1380,7 +1381,8 @@
       segment('brightness', [['dim', 'Dim'], ['normal', 'Normal'], ['bright', 'Bright']],
         S.brightness || 'normal')));
     g.appendChild(row('Keep the screen on while walking',
-      'Off lets it sleep even mid-walk, which saves the panel on long sessions.',
+      'Holds the screen on for the whole walk, even under a video app. ' +
+      'Off lets Android turn it off mid-walk.',
       toggle('keep_awake', S.keep_awake !== false)));
     sc.appendChild(g);
 

@@ -874,7 +874,8 @@ STRIDE.hold($('btnKeyBack'), 2000, () => Stride.ackDmk(),
 
 
 /* ---- sleep ----------------------------------------------------------------- */
-const SLEEP_AFTER_MS = 5 * 60 * 1000;
+/* Settings → Sleep after, read each time so a change applies at once. */
+function sleepAfterMs(){ try { return Stride.sleepMs() || 300000; } catch (e) { return 300000; } }
 /* performance.now(), not Date.now(): this is a duration, and the console's
    clock is not a reliable way to measure one. The board boots with its RTC at
    2009 and NTP corrects it a minute or two later — a seventeen-year jump, mid
@@ -900,7 +901,7 @@ document.addEventListener('touchstart', () => { lastTouch = performance.now(); }
 document.addEventListener('mousedown',  () => { lastTouch = performance.now(); }, {capture:true});
 setInterval(() => {
   const restful = shownScreen === 'scSetup' || shownScreen === 'scSummary' || shownScreen === null;
-  if (!asleep && restful && performance.now() - lastTouch > SLEEP_AFTER_MS){
+  if (!asleep && restful && performance.now() - lastTouch > sleepAfterMs()){
     // Settings sits above the sleep screen. Sleeping underneath it left a
     // dimmed panel that taps on Settings could never wake, so close it first.
     if (window.STRIDE_SETTINGS && STRIDE_SETTINGS.isOpen()) STRIDE_SETTINGS.close();

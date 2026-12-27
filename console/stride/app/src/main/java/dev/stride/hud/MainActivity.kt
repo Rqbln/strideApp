@@ -12,6 +12,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
@@ -1825,18 +1826,34 @@ class MainActivity : Activity() {
             }
         }
 
-        /** Screen sleep. The panel is the only light in the room at 6am. */
+        /**
+         * Screen sleep, handed to Android.
+         *
+         * It used to hold the panel on at 2 % backlight, which flickers and
+         * buzzes on this console. Now the UI's sleep lets go of
+         * FLAG_KEEP_SCREEN_ON and Android turns the panel off for real, after
+         * its own timeout (already passed: the UI only sleeps after minutes
+         * without a touch). That needs the system to be allowed to sleep:
+         * `stay_on_while_plugged_in` 0 and a finite `screen_off_timeout`, set
+         * over adb. Where it is not, the old dim stays as the fallback.
+         */
         @JavascriptInterface fun dim(on: Boolean) {
             runOnUiThread {
+                val native = systemCanSleep()
+                if (on) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 window.attributes = window.attributes.apply {
                     // Waking goes back to STRIDE's own Brightness, not to "no
                     // override": that hands the panel to the system setting,
-                    // which STRIDE never sets and which can be 0, leaving the
-                    // screen near-black after every sleep.
-                    screenBrightness = if (on) 0.02f else cfg.brightness()
+                    // which STRIDE never sets and which can be 0.
+                    screenBrightness = if (on && !native) 0.02f else cfg.brightness()
                 }
+                Log.i(TAG, "screen: ${if (on) "sleep" else "awake"} (${if (native) "native" else "dim fallback"})")
             }
         }
+
+        /** Settings → Sleep after, in ms, for the UIs' idle timers. */
+        @JavascriptInterface fun sleepMs(): Int = cfg.sleepMs().toInt()
 
         /**
          * "awake" | "asleep" | "waking" | "unreachable".
@@ -4104,8 +4121,52 @@ class MainActivity : Activity() {
         runOnUiThread { web.evaluateJavascript("window.plan($json)", null) }
     }
 
+    // --- native screen sleep ---------------------------------------------------
+
+    private val power by lazy { getSystemService(Context.POWER_SERVICE) as PowerManager }
+
+    /** Held for a whole live walk, so the panel stays on even under a video app. */
+    @Suppress("DEPRECATION")
+    private val liveLock by lazy {
+        power.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "stride:live").apply { setReferenceCounted(false) }
+    }
+    private var wakeSig = ""
+
+    /** True when Android is allowed to turn the panel off on its own. */
+    private fun systemCanSleep(): Boolean = try {
+        val stayOn = android.provider.Settings.Global.getInt(contentResolver,
+            android.provider.Settings.Global.STAY_ON_WHILE_PLUGGED_IN, 0)
+        val timeout = android.provider.Settings.System.getInt(contentResolver,
+            android.provider.Settings.System.SCREEN_OFF_TIMEOUT, Int.MAX_VALUE)
+        stayOn == 0 && timeout in 1..(30 * 60_000)
+    } catch (e: Exception) { false }
+
+    /**
+     * Every snapshot: hold the screen during a live walk, and wake a dark panel
+     * when the treadmill is being used (safety key, a key that changes a target,
+     * a walk starting). Never starts or stops anything itself.
+     */
+    private fun screenFollow(s: Snapshot) {
+        val live = s.session in Session.WARMUP..Session.COOLDOWN
+        if (live && cfg.keepAwake() && !liveLock.isHeld) liveLock.acquire(6 * 3600_000L)
+        if ((!live || !cfg.keepAwake()) && liveLock.isHeld) liveLock.release()
+
+        // Not boardMode: the board dozes off on its own timer, and that must
+        // not light the room at night. Not every session change either: the
+        // summary hands back to the welcome screen by itself.
+        val sig = "$live|${s.dmk}|${"%.1f".format(s.targetSpeed)}|${"%.1f".format(s.targetIncline)}"
+        if (wakeSig.isNotEmpty() && sig != wakeSig && !power.isInteractive) {
+            @Suppress("DEPRECATION")
+            power.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                PowerManager.ON_AFTER_RELEASE, "stride:wake").acquire(5_000L)
+            Log.i(TAG, "screen: woken by the treadmill ($wakeSig -> $sig)")
+        }
+        wakeSig = sig
+    }
+
     /** Hand a state snapshot to the page. */
     private fun push(s: Snapshot) {
+        screenFollow(s)
         val json = s.toJson()
         runOnUiThread { web.evaluateJavascript("window.render($json)", null) }
     }
@@ -4609,6 +4670,7 @@ class MainActivity : Activity() {
         // close the running window's button, radio and recording.
         if (duplicate) { super.onDestroy(); return }
         if (live === this) live = null
+        if (liveLock.isHeld) liveLock.release()
         stepWarn.hide()
         // Closed here while the corrected start is still known. Left to the
         // next start-up sweep, the file would lose it and keep only the raw,
