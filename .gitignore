@@ -33,3 +33,11 @@ docs/journal/
 archive/
 
 .DS_Store
+
+# --- Apps Script relay ------------------------------------------------------
+# Names one specific deployed script; each owner runs clasp create for their own.
+relay/.clasp.json
+relay/.clasprc.json
+
+# Python bytecode
+__pycache__/

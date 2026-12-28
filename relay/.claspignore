@@ -1,0 +1,5 @@
+# Push only the Apps Script files: not the Node tests, not the README.
+**/**
+!appsscript.json
+!Code.js
+!validate.js

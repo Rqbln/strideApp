@@ -1,0 +1,14 @@
+{
+  "people": [
+    {
+      "name": "Alex",
+      "age": 35,
+      "weight_kg": 70,
+      "hr_max": 190,
+      "zones": [100, 140, 158, 172, 184],
+      "strava": "always",
+      "pair_sensors": ["HRM-PRO"]
+    },
+    { "name": "Sam", "strava": "never" }
+  ]
+}

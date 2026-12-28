@@ -95,4 +95,12 @@ Decoded protocols: `protocol/FITPRO_PROTOCOL.md`, `protocol/FITPRO2_PROTOCOL.md`
 3. **Cloud sync**: HTTPS module to a Google Apps Script relay, with a persistent queue.
 4. **End of workout**: Strava upload according to the profile, history on screen.
 
-The Apps Script relay and the personal configuration live outside this repository.
+## Relay and tools
+
+| Path | Role |
+|---|---|
+| `relay/` | The Google Apps Script relay (`Code.js`, `validate.js`, Node tests, `README.md`). `relay/.clasp.json` is git-ignored: it names one deployed script |
+| `docs/STRIDE_SESSION_FORMAT.md` | The `stride-session/2` format and lifecycle, for whoever writes the workouts |
+| `tools/console.py`, `tools/nextdns.py` | Drive a console from a computer (install, provision, logs, sleep), NextDNS allowlist. Their config lives outside the repository, in `$STRIDE_HOME/config/` (see `tools/examples/`) |
+
+Relay tests: `node --test 'relay/test/*.test.js'`. The personal configuration (people, relay URL, token, Drive ids) stays outside this repository.
