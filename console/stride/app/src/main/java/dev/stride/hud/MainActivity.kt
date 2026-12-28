@@ -2984,6 +2984,15 @@ class MainActivity : Activity() {
         // Reconnects headphones left on from the last walk, once the A2DP
         // proxy is up. Started here rather than on first use so that works.
         headphones.start()
+        cloud.verdict = { w ->
+            val o = JSONObject().put("id", w.optString("id"))
+            try {
+                val r = StepSession.resolve(w, StepSession.Limits(minKph, maxKph, minGrade, maxGrade))
+                o.put("ok", true).put("minutes", Math.round(r.totalSec / 60.0)).put("steps", r.steps.size)
+            } catch (e: StepSession.Invalid) {
+                o.put("ok", false).put("error", e.message)
+            }
+        }
         cloud.start()
         // provision.json is read in onResume, which follows onCreate.
         // The panel may sleep; the console may not. Mains powered, so the CPU

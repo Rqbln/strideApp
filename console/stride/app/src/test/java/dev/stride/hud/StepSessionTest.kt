@@ -86,4 +86,40 @@ class StepSessionTest {
         assertEquals(6, r.steps.size)
         assertEquals(1157.0, r.totalSec.toDouble(), 2.0)
     }
+
+    /** The minimal example given to the coach in STRIDE_SEANCES.md. */
+    @Test fun coach_minimal_example() {
+        val r = StepSession.resolve("""{"format":"stride-session/2","id":"2026-12-30-easy-30","profile":"alex",
+            "name":"Easy 30 min","steps":[{"duration_s":1800,"pace":"5:40"}]}""", c1750)
+        assertEquals(1, r.steps.size)
+        assertEquals(1800.0, r.totalSec, 0.01)
+        assertEquals(1.0, r.steps[0].incline, 0.0)          // default incline
+        assertEquals(3600.0 / 340, r.steps[0].kph, 0.01)
+    }
+
+    /** The full example (threshold 5'-10'-5' + 4 x 400 m), with accents and an apostrophe. */
+    @Test fun coach_full_example() {
+        val r = StepSession.resolve("""{"format":"stride-session/2","id":"2026-12-29-seuil-5-10-5","profile":"alex",
+          "name":"Seuil 5'-10'-5' + 4 x 400 m","date":"2026-12-29","notes":"Séance repère au seuil.",
+          "steps":[
+            {"label":"Échauffement","duration_s":900,"pace":"5:25","incline_pct":1.0},
+            {"label":"Lignes droites","repeat":4,"steps":[
+              {"label":"Vite","duration_s":20,"pace":"3:20","incline_pct":1.0},
+              {"label":"Trot","duration_s":40,"pace":"6:00","incline_pct":1.0}]},
+            {"label":"Seuil 1","duration_s":300,"pace":"3:46","incline_pct":1.0},
+            {"label":"Trot","duration_s":120,"pace":"6:00","incline_pct":1.0},
+            {"label":"Seuil 2","duration_s":600,"pace":"3:46","incline_pct":1.0},
+            {"label":"Trot","duration_s":180,"pace":"6:00","incline_pct":1.0},
+            {"label":"Seuil 3","duration_s":300,"pace":"3:42","incline_pct":1.0},
+            {"label":"Trot","duration_s":120,"pace":"6:00","incline_pct":1.0},
+            {"label":"Vitesse","repeat":4,"steps":[
+              {"label":"400 m","distance_m":400,"pace":"3:24","incline_pct":1.0},
+              {"label":"Trot","duration_s":60,"pace":"6:00","incline_pct":1.0}]},
+            {"label":"Retour au calme","duration_s":600,"pace":"5:40","incline_pct":0.0}]}""", c1750)
+        assertEquals(1 + 8 + 6 + 8 + 1, r.steps.size)
+        assertEquals("Vite · 1/4", r.steps[1].label)
+        // 400 m at 3:24/km = 81.6 s each.
+        assertEquals(81.6, r.steps[15].seconds, 0.01)
+        assertEquals(3926.4, r.totalSec, 0.5)   // 65 min 26 s
+    }
 }

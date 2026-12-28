@@ -54,6 +54,14 @@ class CloudSync(
     @Volatile var lastStrava = ""; private set
     @Volatile var busy = false; private set
 
+    /**
+     * The console's own verdict on one fetched workout (set by MainActivity,
+     * which knows the board's limits): {id, ok, minutes, steps} or {id, ok:false, error}.
+     * Sent back to the relay, which writes it to STRIDE/<profile>/status.json,
+     * so whoever drops a workout on Drive can see the treadmill accepted it.
+     */
+    @Volatile var verdict: ((JSONObject) -> JSONObject)? = null
+
     val configured: Boolean get() = cfg.relayUrl().startsWith("https://") && cfg.relayToken().isNotEmpty()
 
     fun start() {
@@ -78,6 +86,7 @@ class CloudSync(
                 o.optJSONArray("errors")?.let { e ->
                     if (e.length() > 0) Log.w(TAG, "cloud: ${e.length()} workout file(s) refused for ${p.id}")
                 }
+                reportSeen(p.id, arr)
             }
             lastFetchMs = System.currentTimeMillis()
             note = "$n workout(s) ready"
@@ -88,6 +97,23 @@ class CloudSync(
         } finally {
             busy = false
         }
+    }
+
+    private fun reportSeen(profileId: String, arr: JSONArray) {
+        val v = verdict ?: return
+        val done = doneIds()
+        val results = JSONArray()
+        for (i in 0 until arr.length()) {
+            val w = arr.optJSONObject(i) ?: continue
+            val r = try { v(w) } catch (e: Exception) {
+                JSONObject().put("id", w.optString("id")).put("ok", false).put("error", e.message ?: "error")
+            }
+            results.put(r.put("run_here", w.optString("id") in done))
+            if (!r.optBoolean("ok")) Log.w(TAG, "cloud: ${w.optString("id")} refused here: ${r.optString("error")}")
+        }
+        post(JSONObject().put("action", "seen").put("token", cfg.relayToken()).put("profile", profileId)
+            .put("console_time", java.time.OffsetDateTime.now().toString())
+            .put("version", BuildConfig.VERSION_NAME).put("results", results))
     }
 
     /**
